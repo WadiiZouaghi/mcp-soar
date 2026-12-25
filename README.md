@@ -10,7 +10,7 @@
 ![LLM](https://img.shields.io/badge/LLM-local_(llama.cpp)-222222)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-[Quick start](#-quick-start) · [Architecture](#-architecture) · [MCP tools](#-mcp-tools-28) · [Guardrails](#-guardrails)
+[Quick start](#-quick-start) · [Architecture](#-architecture) · [Demo](#-demo-scenarios) · [MCP tools](#-mcp-tools-28) · [Guardrails](#-guardrails)
 
 </div>
 
@@ -195,6 +195,35 @@ A static IP on the VM avoids this.
 
 ---
 
+## 🎯 Demo scenarios
+
+Run these **on the server**. First create the lab files:
+
+```bash
+cd ~/mcp-threatintel
+python3 lab/create_test_files.py ~/threatintel-lab
+```
+
+| Scenario | Command | Expected result |
+|---|---|---|
+| Malicious domain | `getent hosts c2.threatintel-lab.test` | Alert, `sinkhole_domain` |
+| C2 connection | `python3 ~/mcp-threatintel/lab/fake_c2_beacon.py` | CRITICAL, `kill_process` + `block_ip` |
+| Malicious file | `cp ~/threatintel-lab/invoice_2026.pdf.exe.txt /tmp/update.bin` | Alert, `quarantine_file` |
+| Backdoor port | `python3 -m http.server 8770 &` | HIGH "new listening port", AI decides |
+| Privileged account | `sudo useradd -m labuser2 && sudo usermod -aG sudo labuser2` | CRITICAL, `lock_user` |
+| Persistence | `echo '* * * * * root true' \| sudo tee /etc/cron.d/lab-test` | HIGH, `quarantine_file` |
+| Reverse shell | `sh -c 'sleep 300; echo /dev/tcp/x' &` | HIGH, `kill_process` |
+| SSH brute force | 6 wrong passwords from another host | Alert, `block_ip` (the analyst PC is allowlisted) |
+
+**Check the proof:**
+
+```bash
+sudo nft list set inet threatintel blocklist
+grep threatintel /etc/hosts
+```
+
+---
+
 ## 🧰 MCP tools (28)
 
 | Family | Tools |
@@ -217,7 +246,7 @@ Tool results are compact JSON (no indentation or empty fields, identical entries
 | [AlienVault OTX](https://otx.alienvault.com/) | Community threat pulses | `OTX_API_KEY` (free, optional) |
 | [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) | Known exploited vulnerabilities | None |
 | [HIBP Passwords](https://haveibeenpwned.com/Passwords) | Breached passwords (k-anonymity) | None |
-| `lab/local_iocs.csv` | Your own indicators | None |
+| `lab/local_iocs.csv` | Lab indicators for the demos | None |
 
 ---
 
@@ -237,8 +266,9 @@ mcp-threatintel/
 │   ├── ubuntu/         # Server setup
 │   └── windows/        # PC setup and start-console.ps1
 ├── deploy/             # systemd unit and nftables ruleset
-├── lab/                # Local IOC and allowlist files
-└── docs/               # Run guides and Qwen system prompt
+├── lab/                # Lab IOCs, test files, fake C2 beacon
+├── docs/               # Run guides and Qwen system prompt
+└── tests/              # pytest suite
 ```
 
 ---
@@ -260,19 +290,23 @@ threatintel-approve list              # also: approve <id>, rollback <id>, mode
 .venv\Scripts\mcp-threatintel-poller --push-only   # re-send intel to the agent
 ```
 
+**Tests**
+
+```powershell
+.venv\Scripts\pip install -e ".[dev]"
+.venv\Scripts\python -m pytest
+```
+
 ---
 
 ## 📚 Documentation
 
 - [Split setup](docs/RUN-SPLIT.md)
 - [Ubuntu guide](docs/RUN-UBUNTU.md)
+- [Windows guide](docs/RUN-WINDOWS.md)
 
 ---
 
 ## ⚠️ Security notice
 
 This project runs a **privileged agent** that blocks IPs, kills processes and locks accounts. Use it only in a lab or on servers you own. Keep it in dry-run mode until you have checked the allowlist.
-
-## 📄 Credits and license
-
-MIT License. Based on [mcp-threatintel](https://github.com/pete-builds/mcp-threatintel) by Pete Stergion. The v2 detection, response, AI responder and dashboard were built on top of it.
