@@ -1,0 +1,9 @@
+# Extra allowlist entries, on top of what the host agent discovers by itself
+# (loopback, own IPs, default gateway, DNS servers, OS update domains).
+# Columns: value,type,comment   (type: ip, cidr, domain, process)
+#
+# Add single hosts as /32 entries rather than a whole LAN, otherwise an
+# attacker on the same LAN could not be blocked.
+value,type,comment
+claude.ai,domain,Management
+github.com,domain,Management

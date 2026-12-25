@@ -1,0 +1,5 @@
+# Local IOCs, reloaded into threatintel.db (table local_iocs) on every poller cycle,
+# or immediately with:  mcp-threatintel-poller --local-only
+# Columns: value,type,comment   (type: ip, domain, hash_sha256, url)
+# Private IPs can only be blocked if they are listed in this file.
+value,type,comment
