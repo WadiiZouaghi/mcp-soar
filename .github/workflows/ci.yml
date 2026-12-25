@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install package and dev tooling
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Ruff lint
+        run: ruff check .
+
+      # Guards the drift class that bit mcp-spotify: a pin edited in
+      # pyproject.toml but not regenerated into the lockfile, so the image keeps
+      # building the old dependency while the manifest claims the new one.
+      #
+      # Compiles into a copy of the repo that already contains requirements.lock,
+      # so uv treats the existing pins as preferences and only moves a version
+      # when a pyproject constraint actually forces it. This check therefore
+      # stays green when upstreams publish new releases, and goes red only on
+      # real drift.
+      - name: Verify requirements.lock matches pyproject.toml
+        run: |
+          set -euo pipefail
+          pip install uv==0.12.5
+          work=$(mktemp -d)
+          cp pyproject.toml README.md LICENSE requirements.lock "$work"/
+          (cd "$work" && uv pip compile pyproject.toml -o requirements.lock \
+            --generate-hashes --universal --python-version 3.13 --quiet)
+          diff -u requirements.lock "$work/requirements.lock" || {
+            echo "::error::requirements.lock is stale. Regenerate with: uv pip compile pyproject.toml -o requirements.lock --upgrade --generate-hashes --universal --python-version 3.13"
+            exit 1
+          }
+
+  security-scan:
+    name: Trivy scan (filesystem + image)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Build the same image the release workflow publishes, so the scan below
+      # sees what actually ships. Single-arch and loaded locally: this job
+      # gates the PR, it does not push anything.
+      - name: Build image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: mcp-threatintel:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Assert the image ships the Python minor version we target
+        # Guard rail for the base-image bump trap. Every other step in this
+        # workflow runs on actions/setup-python 3.13, so nothing here ever
+        # executed the *image's* interpreter. That let a Dependabot base-image
+        # bump move the Dockerfile FROM tag from 3.13 to 3.14 on sister repos
+        # and ship a runtime no lockfile or check had exercised, with CI green.
+        #
+        # requirements.lock is compiled with --python-version 3.13, so the image
+        # must agree. --entrypoint is required: the image's ENTRYPOINT is the
+        # server itself.
+        run: |
+          docker run --rm --entrypoint python mcp-threatintel:ci -c '
+          import sys
+          want = (3, 13)
+          got = sys.version_info[:2]
+          assert got == want, (
+              f"image ships Python {sys.version.split()[0]}, but requirements.lock "
+              f"and the CI matrix target {want[0]}.{want[1]}. Fix the Dockerfile "
+              f"FROM tag, or retarget every version surface together."
+          )
+          print(f"image Python {sys.version.split()[0]} matches target {want[0]}.{want[1]}")
+          '
+
+      # Tags carry a leading "v". Versions below v0.35.0 are affected by the
+      # brief Trivy ecosystem supply chain compromise; do not pin back.
+      - name: Trivy filesystem scan (Dockerfile + manifests)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Trivy image scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: mcp-threatintel:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"

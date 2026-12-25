@@ -1,0 +1,24 @@
+.env
+__pycache__/
+*.pyc
+*.db
+*.db-wal
+*.db-shm
+
+# Per-host compose override (homelab uses host networking; not for public repo)
+docker-compose.override.yml
+
+# Local runtime
+.venv/
+data/
+
+# Console bundle copied from the server (tokens, agent certificate)
+/console/
+
+# Build and tool output
+dist/
+build/
+*.egg-info/
+.ruff_cache/
+.pytest_cache/
+*.log
